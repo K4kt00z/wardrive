@@ -51,6 +51,33 @@ cleanly: it runs a final sync (waiting at most 30 s), releases the wake lock and
 prints a summary. While running it holds a Termux wake lock so Android does not
 suspend it.
 
+## Touch interface (`--tui`)
+
+`wardrive --tui` shows a full-screen view made for a phone held in portrait.
+Everything works by touch alone; a keyboard is optional.
+
+At the top: device name and running time (and **PAUSED** while paused), the GPS
+state with accuracy and position, AP counts (seen, new per minute, unlocated,
+seconds since the last fresh scan) or the current scan error, and the sync
+state when sync is on. Below that, the list of APs: SSID, signal in dBm,
+channel, security and a signal bar. Open networks are highlighted and labelled
+`OPEN`; a trailing `?` marks an AP not yet located (no row written).
+
+| Button | Tap | Key |
+|--------|-----|-----|
+| `Sort:` | cycle signal → newest → name | `s` |
+| `Filter:` | cycle all → open → secured | `f` |
+| `Pause` / `Resume` | stop / restart logging; APs heard while paused are ignored | `p` |
+| `Sync now` (only with SSH flags) | start a sync immediately | `y` |
+| `Quit` | arms; tap again (`Tap again`) within 3 s to quit | `q` twice |
+
+- **Swipe** up or down on the list to scroll (`↑`/`↓` one line, `PgUp`/`PgDn` one page).
+- **Tap an AP** to see its details: BSSID, full capabilities, frequency and
+  channel, first and last seen (UTC), and where it was strongest. **Tap
+  anywhere** to close it (`Enter` opens the top AP, `Esc` closes).
+- `Ctrl-C` quits immediately. Quitting runs the same final sync and summary as
+  the plain mode.
+
 ## Server setup (optional sync)
 
 1. On the server, create a user (or use an existing one) and the target

@@ -2,7 +2,7 @@ use crate::config::{Config, SyncConfig, device_info, preflight};
 use crate::gps::{Fix, parse_fix};
 use crate::scan::{RawAp, parse_scan};
 use crate::session::Session;
-use crate::{clock, cmd, headless, sync, timefmt, wigle};
+use crate::{clock, cmd, headless, sync, timefmt, tui, wigle};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -186,7 +186,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
     spawn_gps(tx.clone());
     let (sync_tx, done_rx) = match cfg.sync.clone() {
         Some(s) => {
-            let (c, d) = spawn_sync(tx, s, cfg.out.clone(), cfg.sync_every);
+            let (c, d) = spawn_sync(tx.clone(), s, cfg.out.clone(), cfg.sync_every);
             (Some(c), Some(d))
         }
         None => (None, None),
@@ -203,7 +203,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
     };
 
     let result = if app.cfg.tui {
-        Err("--tui is not built yet".to_string())
+        tui::run(&mut app, tx, &rx)
     } else {
         headless::run(&mut app, &rx);
         Ok(())
