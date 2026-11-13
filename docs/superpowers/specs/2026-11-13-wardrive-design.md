@@ -215,7 +215,7 @@ seconds, on demand from the TUI, and once more at exit:
 - The remote directory comes from the user and is passed to a remote shell;
   it must be quoted safely. File names only ever contain `[A-Za-z0-9_.-]`.
 - The server account is assumed to have an ordinary POSIX shell (the upload
-  runs `cat` and `mv` remotely). Restricted sftp-only accounts are not
+  runs `mkdir`, `head`, `wc` and `mv` remotely). Restricted sftp-only accounts are not
   supported; the README says so.
 - Sync state is local only. If the server folder is wiped, deleting the
   state file makes the next sync resend everything (documented in README).
