@@ -9,3 +9,4 @@ pub mod session;
 pub mod sync;
 pub mod timefmt;
 pub mod wigle;
+pub mod tui;
