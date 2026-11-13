@@ -109,6 +109,12 @@ Expect about 30 seconds of "scans blocked until GPS gets a fix" after starting
 outdoors: Termux:API answers nothing else while it waits for the first GPS
 fix. Indoors, with no fix, scans stay blocked.
 
+## After a session: stop GPS
+
+Termux:API keeps GPS switched on after `wardrive` exits, and Termux cannot
+stop it. To save battery, force-stop the **Termux:API** app (Settings → Apps)
+when you are done.
+
 ## Getting frequent scans
 
 Without root the tool cannot make Android scan; it reads whatever Android last
