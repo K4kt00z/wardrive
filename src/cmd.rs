@@ -1,6 +1,8 @@
 use std::fs::File;
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,16 +13,26 @@ pub struct Output {
     pub success: bool,
 }
 
-fn drain<R: Read + Send + 'static>(mut r: R) -> thread::JoinHandle<String> {
+fn drain<R: Read + Send + 'static>(mut r: R) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = r.read_to_end(&mut buf);
-        String::from_utf8_lossy(&buf).into_owned()
-    })
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+    rx
 }
 
-/// Runs `program` (looked up on PATH) with a hard timeout. On timeout the child is killed and
-/// Err("<program> timed out after <n>s") is returned. Spawn failure gives Err naming the program.
+/// Kills the child's whole process group, so grandchildren cannot hold the pipes open.
+fn kill_group(child: &mut Child) {
+    // SAFETY: plain syscall; the child was started as leader of its own group.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let _ = child.kill();
+}
+
+/// Runs `program` (looked up on PATH) with a hard timeout. On timeout the child's process group
+/// is killed and Err("<program> timed out after <n>s") is returned. Spawn failure gives Err
+/// naming the program.
 pub fn run(
     program: &str,
     args: &[&str],
@@ -32,6 +44,7 @@ pub fn run(
         .stdin(stdin.map_or_else(Stdio::null, Stdio::from))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .map_err(|e| format!("cannot run {program}: {e}"))?;
     let out = drain(child.stdout.take().ok_or("no stdout pipe")?);
@@ -42,19 +55,25 @@ pub fn run(
             Ok(Some(s)) => break s,
             Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
-                let _ = child.kill();
+                kill_group(&mut child);
                 let _ = child.wait();
-                // Reader threads are left detached: a grandchild may still hold the pipes.
                 return Err(format!("{program} timed out after {}s", timeout.as_secs()));
             }
             Err(e) => return Err(format!("waiting for {program}: {e}")),
         }
     };
-    Ok(Output {
-        stdout: out.join().unwrap_or_default(),
-        stderr: err.join().unwrap_or_default(),
-        success: status.success(),
-    })
+    // The child is gone; a leftover grandchild may still hold the pipes. Give EOF a short grace,
+    // then kill the group so the readers finish.
+    let grace = timeout.saturating_sub(start.elapsed()).min(Duration::from_millis(200));
+    let (stdout, stderr) = match (out.recv_timeout(grace), err.recv_timeout(grace)) {
+        (Ok(o), Ok(e)) => (o, e),
+        _ => {
+            kill_group(&mut child);
+            let last = Duration::from_secs(1);
+            (out.recv_timeout(last).unwrap_or_default(), err.recv_timeout(last).unwrap_or_default())
+        }
+    };
+    Ok(Output { stdout, stderr, success: status.success() })
 }
 
 pub fn on_path(program: &str) -> bool {
@@ -96,6 +115,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(o.stdout.len(), 300000);
+    }
+    #[test]
+    fn run_returns_despite_lingering_grandchild() {
+        let t = Instant::now();
+        let o = run("sh", &["-c", "sleep 30 & echo hi"], None, Duration::from_secs(1)).unwrap();
+        assert_eq!(o.stdout, "hi\n");
+        assert!(t.elapsed() < Duration::from_secs(3));
     }
     #[test]
     fn run_missing_program() {

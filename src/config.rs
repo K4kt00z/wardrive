@@ -118,7 +118,13 @@ pub fn device_info() -> DeviceInfo {
 }
 
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Config, String> {
-    let cli = Cli::try_parse_from(args).map_err(|e| e.to_string())?;
+    let cli = Cli::try_parse_from(args).map_err(|e| {
+        use clap::error::ErrorKind::{DisplayHelp, DisplayVersion};
+        if matches!(e.kind(), DisplayHelp | DisplayVersion) {
+            e.exit(); // prints to stdout, exits 0
+        }
+        e.to_string()
+    })?;
     let sync = match (cli.ssh_key, cli.ssh_dest) {
         (None, None) => None,
         (Some(key), Some(dest)) => {
