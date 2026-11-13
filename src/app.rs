@@ -4,7 +4,10 @@ use crate::scan::{RawAp, parse_scan};
 use crate::session::Session;
 use crate::{clock, cmd, headless, sync, timefmt, tui, wigle};
 use std::io::Write;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -71,7 +74,7 @@ impl App {
             }
             Event::Scan(Err(e)) => self.scan_error = Some(e),
             Event::Fix(Ok(Some(fix))) => {
-                self.session.on_fix(clock::boot_us(), fix);
+                self.session.on_fix(clock::boot_us().saturating_sub(fix.age_ms * 1000), fix);
                 self.gps = GpsState::Fix(fix);
             }
             Event::Fix(Ok(None)) => self.gps = GpsState::Searching,
@@ -117,19 +120,44 @@ fn spawn_scan(tx: Sender<Event>, poll: Duration, scan_cmd: Option<String>) {
     });
 }
 
+/// Process group of the running GPS keep-alive, 0 when none.
+static GPS_KEEPALIVE: AtomicI32 = AtomicI32::new(0);
+
+/// Kills the GPS keep-alive so the phone stops powering GPS after we exit.
+pub fn stop_gps() {
+    let pg = GPS_KEEPALIVE.swap(0, Ordering::SeqCst);
+    if pg > 0 {
+        // SAFETY: plain syscall; the keep-alive was started as leader of its own group.
+        unsafe { libc::kill(-pg, libc::SIGKILL) };
+    }
+}
+
+/// Measured on a real phone: `-r once` takes ~40 s per fix and Termux:API serves no scan
+/// meanwhile, while a streaming `-r updates` request keeps GPS on and `-r last` then returns a
+/// fresh fix in ~2 s without blocking scans. So: one long-lived keep-alive, and poll `last`.
+// shortcut: SIGKILL of wardrive leaves the keep-alive running; add PR_SET_PDEATHSIG if that bites.
 fn spawn_gps(tx: Sender<Event>) {
-    let args = ["-p", "gps", "-r", "once"];
     thread::spawn(move || {
+        let mut keep: Option<Child> = None;
         loop {
-            let r = cmd::run("termux-location", &args, None, Duration::from_secs(40))
+            let dead = keep.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None)));
+            if dead {
+                keep = Command::new("termux-location")
+                    .args(["-p", "gps", "-r", "updates"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn()
+                    .ok();
+                GPS_KEEPALIVE.store(keep.as_ref().map_or(0, |c| c.id() as i32), Ordering::SeqCst);
+            }
+            let r = cmd::run("termux-location", &["-p", "gps", "-r", "last"], None, Duration::from_secs(15))
                 .and_then(|o| parse_fix(&o.stdout));
-            let got_fix = matches!(r, Ok(Some(_)));
             if tx.send(Event::Fix(r)).is_err() {
                 return;
             }
-            if !got_fix {
-                thread::sleep(Duration::from_secs(2));
-            }
+            thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -229,6 +257,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
         }
         _ => "sync off".to_string(),
     };
+    stop_gps();
     let _ = cmd::run("termux-wake-unlock", &[], None, Duration::from_secs(5));
     let st = app.session.stats(clock::boot_us(), clock::unix_now());
     let summary = format!(

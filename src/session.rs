@@ -164,8 +164,8 @@ mod tests {
     use super::*;
     const S: u64 = 1_000_000;
     const T0: i64 = 1_700_000_000;
-    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0 };
-    const FIX2: Fix = Fix { lat: 48.3, lon: 16.4, alt: 171.0, accuracy: 5.0 };
+    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0, age_ms: 0 };
+    const FIX2: Fix = Fix { lat: 48.3, lon: 16.4, alt: 171.0, accuracy: 5.0, age_ms: 0 };
 
     fn raw(bssid: &str, rssi: i32, ts: u64) -> RawAp {
         RawAp {

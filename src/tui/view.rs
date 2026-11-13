@@ -216,7 +216,7 @@ mod tests {
 
     const S: u64 = 1_000_000;
     const T0: i64 = 1_700_000_000;
-    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0 };
+    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0, age_ms: 0 };
     const HOME: &str = "aa:bb:cc:dd:ee:01";
 
     fn raw(bssid: &str, ssid: &str, rssi: i32, ts: u64, caps: &str) -> RawAp {

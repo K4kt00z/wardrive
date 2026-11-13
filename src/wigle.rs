@@ -75,7 +75,7 @@ mod tests {
             capabilities: "[WPA2-PSK-CCMP][ESS]".into(),
         }
     }
-    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0 };
+    const FIX: Fix = Fix { lat: 48.20831, lon: 16.3725, alt: 170.0, accuracy: 4.0, age_ms: 0 };
     #[test]
     fn header_lines() {
         let h = header(&DeviceInfo {
