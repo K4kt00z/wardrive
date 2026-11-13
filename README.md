@@ -1,0 +1,115 @@
+# wardrive
+
+Logs the Wi-Fi access points your Android phone sees, with GPS position, to
+[WiGLE](https://wigle.net) CSV files. It runs in Termux, needs no root, and can
+copy each file to your own server over SSH while you drive. Without SSH flags it
+never touches the network.
+
+## Install in Termux
+
+1. Install the **Termux:API** app (from the same source as Termux, e.g. F-Droid).
+2. In Android settings, give Termux:API the location permission
+   **"Allow all the time"**, so GPS keeps working with the screen off.
+3. In Termux:
+
+   ```sh
+   pkg install rust termux-api openssh
+   git clone <this repository> && cd wardrive
+   cargo build --release
+   ```
+
+   The binary is `target/release/wardrive`.
+
+## Usage
+
+```sh
+wardrive [--tui] [--out DIR] [--name NAME] [--poll SECS] [--scan-cmd CMD]
+         [--ssh-key FILE --ssh-dest USER@HOST:/remote/dir] [--ssh-port N]
+         [--sync-every SECS]
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--tui` | off | Full-screen touch interface instead of plain output. |
+| `--out DIR` | `~/wardrive` | Where CSV files are written. |
+| `--name NAME` | phone model + 4 random hex digits (kept in `DIR/device-id`) | Device name, used in file names. |
+| `--poll SECS` | 3 | Seconds between reads of Android's scan results. |
+| `--scan-cmd CMD` | none | Shell command run before each read to make Android scan (see below). |
+| `--ssh-key FILE` | none | Private key for syncing. Needs `--ssh-dest`. |
+| `--ssh-dest USER@HOST:/dir` | none | Where files are copied. Needs `--ssh-key`. |
+| `--ssh-port N` | 22 | SSH port. |
+| `--sync-every SECS` | 300 | Seconds between syncs. |
+| `--help`, `--version` | | |
+
+By default it prints one line per newly logged access point and a status line
+every minute (and whenever a scan error or sync result changes): APs seen, rows
+written, unlocated APs, GPS state, seconds since Android's last fresh scan, and
+the last sync result.
+
+Ctrl-C, `kill` (SIGTERM) and closing the Termux session (SIGHUP) all stop it
+cleanly: it runs a final sync (waiting at most 30 s), releases the wake lock and
+prints a summary. While running it holds a Termux wake lock so Android does not
+suspend it.
+
+## Server setup (optional sync)
+
+1. On the server, create a user (or use an existing one) and the target
+   directory, e.g. `/srv/wardrive`, writable by that user.
+2. On the phone, make a key: `ssh-keygen -t ed25519 -f ~/.ssh/wardrive -N ''`.
+3. Append `~/.ssh/wardrive.pub` to the server user's `~/.ssh/authorized_keys`.
+4. Run `wardrive --ssh-key ~/.ssh/wardrive --ssh-dest user@server:/srv/wardrive`.
+
+The account **needs a normal shell**: each upload runs `mkdir`, `cat` and `mv`
+remotely. Restricted sftp-only accounts are **not supported**.
+
+Each file is uploaded as `NAME.part` and renamed when complete, so the server
+never shows a partial file under its real name. Every `.csv` in the output
+directory whose size changed since it was last sent is uploaded, including files
+from earlier runs. The first connection trusts and remembers the server's host
+key; a changed key is refused. A failed sync is reported and retried at the next
+interval; scanning never stops.
+
+What has been sent is remembered in `DIR/.sync-state`. If you wipe the server
+folder, delete that file and the next sync resends everything.
+
+## Getting frequent scans
+
+Without root the tool cannot make Android scan; it reads whatever Android last
+found. How often Android scans decides how much you log. To scan often:
+
+- keep the screen on;
+- stay disconnected from Wi-Fi (Android scans less while connected);
+- turn off **"Wi-Fi scan throttling"** in Developer options;
+- optionally pass `--scan-cmd` with a command that triggers a scan on your
+  device; it runs before every read (15 s timeout, failures ignored).
+
+The status line's "scan Ns ago" shows when Android last delivered a fresh
+result, so a starved session is obvious.
+
+## Output
+
+One file per run: `DIR/<name>-<YYYYMMDD-HHMMSS>.csv` (UTC start time), in WiGLE
+CSV 1.6 format: a `WigleWifi-1.6,...` line with phone details, the column
+header line, then one row per sighting. `FirstSeen` is the UTC time the AP was
+heard; `AuthMode` is Android's raw capabilities string.
+
+A row is written only with a real GPS fix taken within 10 s of the moment the
+AP was heard. An AP gets a row the first time it is seen with a fix, and a new
+row only when it is seen **stronger** than its strongest row so far. So the
+last row per MAC is the closest the phone got to it. APs seen without a usable
+fix are counted as "unlocated" and written once seen again with one. Rows are
+appended and flushed one at a time, so a crash loses at most one row.
+
+## On-device checklist
+
+1. **First run:** `wardrive` starts without errors (a missing Termux:API prints
+   an install hint and exits).
+2. **GPS fix appears:** outdoors, within a minute the status line shows
+   `GPS fix ±Nm`.
+3. **AP rows appear:** lines with signal, channel, security, MAC and SSID are
+   printed, and `tail ~/wardrive/*.csv` shows matching rows.
+4. **Sync lands on the server:** with SSH flags, the file appears in the remote
+   directory with the same content and no `.part` left behind.
+5. **Closing the session still syncs:** close the Termux session (swipe it
+   away or `exit`) while running; the server copy afterwards matches the phone's
+   file.
