@@ -49,7 +49,7 @@ sensibly when GPS is missing, signal drops, or the phone kills the process.
   `ssid`, `timestamp`, `channel_bandwidth_mhz` (string), and optionally
   `center_frequency_mhz`, `capabilities`, `operator_name`, `venue_name`.
   On failure it is a single object `{"API_ERROR": "..."}` (for example when
-  device location is switched off).
+  device location is switched off) or `{"error": "..."}` (missing permission).
 - `termux-location -p gps -r once` blocks until the next fix, at most 30 s.
   With no fix it prints **nothing**. Output: `latitude`, `longitude`,
   `altitude`, `accuracy`, optional `vertical_accuracy`, `bearing`, `speed`,
@@ -124,9 +124,12 @@ Three independent workers, so none can stall another:
 - **Scan worker:** every `--poll` seconds (after running `--scan-cmd` if set)
   reads `termux-wifi-scaninfo`. A result is a *fresh sighting* if its
   `(bssid, timestamp)` pair has not been processed before.
-- **GPS worker:** calls `termux-location -p gps -r once` in a loop and keeps
-  the latest fix with the time it was received. Empty output or an error means
-  "no fix"; it just tries again.
+- **GPS worker:** reads `termux-location -p gps -r last` every few seconds and
+  dates each fix by its `elapsedMs` age; a fix older than 10 s, empty output
+  or an error means "no fix". When there is no fresh fix it starts one
+  `termux-location -p gps -r updates`, which makes Android keep GPS on.
+  (Changed after testing on a real phone, 2026-11-13: `-r once` took ~40 s
+  per fix and Termux:API served no scan meanwhile.)
 - **Sync worker:** see below.
 
 A fix is *usable* for a sighting if it was received within 10 seconds of the
@@ -135,9 +138,8 @@ since-boot clock), not of the moment the tool read the cache. The tool keeps
 the last two minutes of fixes for this. This stops stale cache entries (for
 example at start-up) from being logged at the wrong place. `FirstSeen` is
 likewise the time the AP was heard.
-With a GPS lock, `once` returns in about a second, so fixes stay fresh; it
-only blocks for the full 30 s when there is no lock, and then sightings are
-correctly "unlocated". GPS is the only provider: no fallback to network
+Starting the streaming request blocks every Termux:API call until its first
+fix (about 30 s outdoors); after that calls take about 2 s. GPS is the only provider: no fallback to network
 location or last-known position, so every written row has a real fix.
 
 **Accepted limit:** because scans cannot be triggered without root, how much

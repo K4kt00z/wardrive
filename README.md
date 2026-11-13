@@ -103,6 +103,12 @@ interval; scanning never stops.
 What has been sent is remembered in `DIR/.sync-state`. If you wipe the server
 folder, delete that file and the next sync resends everything.
 
+## Start-up pause
+
+Expect about 30 seconds of "scans blocked until GPS gets a fix" after starting
+outdoors: Termux:API answers nothing else while it waits for the first GPS
+fix. Indoors, with no fix, scans stay blocked.
+
 ## Getting frequent scans
 
 Without root the tool cannot make Android scan; it reads whatever Android last
