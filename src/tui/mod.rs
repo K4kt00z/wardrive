@@ -15,13 +15,22 @@ use std::time::{Duration, Instant};
 
 const TICK: Duration = Duration::from_millis(250);
 
-/// Maps one terminal input event to UI changes; `drag` is the row of the last touch.
+/// A finger on the screen, from `Down(Left)` until `Up(Left)`.
+struct Touch {
+    col: u16,
+    row: u16,
+    last_row: u16,
+    dragged: bool,
+}
+
+/// Maps one terminal input event to UI changes. A tap is a Down + Up without a Drag in
+/// between, so a swipe only scrolls.
 fn on_input(
     ui: &mut UiState,
     ev: CEvent,
     l: &Layout,
     vis: &[String],
-    drag: &mut Option<u16>,
+    touch: &mut Option<Touch>,
     now: Instant,
 ) -> Action {
     let page = l.rows.height as usize;
@@ -30,12 +39,18 @@ fn on_input(
     match ev {
         CEvent::Mouse(m) => match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                *drag = Some(m.row);
-                return tap(ui, layout::hit(l, m.column, m.row));
+                *touch = Some(Touch { col: m.column, row: m.row, last_row: m.row, dragged: false });
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some(prev) = drag.replace(m.row) {
-                    scroll(ui, prev as i32 - m.row as i32);
+                if let Some(t) = touch {
+                    scroll(ui, t.last_row as i32 - m.row as i32);
+                    t.last_row = m.row;
+                    t.dragged = true;
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                if let Some(t) = touch.take().filter(|t| !t.dragged) {
+                    return tap(ui, layout::hit(l, t.col, t.row));
                 }
             }
             MouseEventKind::ScrollUp => scroll(ui, -3),
@@ -103,7 +118,7 @@ fn run_loop(app: &mut App, tx: Sender<Event>, rx: &Receiver<Event>) -> Result<()
         }
     });
     let mut ui = UiState::new();
-    let mut drag = None;
+    let mut touch = None;
     let mut area = Rect::default();
     loop {
         let now = Instant::now();
@@ -123,7 +138,7 @@ fn run_loop(app: &mut App, tx: Sender<Event>, rx: &Receiver<Event>) -> Result<()
             Event::Input(input) => {
                 let vis = ui.visible(app.session.aps());
                 let vis: Vec<String> = vis.iter().map(|a| a.bssid.clone()).collect();
-                on_input(&mut ui, input, &l, &vis, &mut drag, Instant::now())
+                on_input(&mut ui, input, &l, &vis, &mut touch, Instant::now())
             }
             ev => {
                 app.handle(ev);
@@ -165,8 +180,8 @@ mod tests {
         let vis: Vec<String> = (0..50).map(|i| i.to_string()).collect();
         let now = Instant::now();
         let mut ui = UiState::new();
-        let mut drag = None;
-        let mut go = |ui: &mut UiState, ev| on_input(ui, ev, &l, &vis, &mut drag, now);
+        let mut touch = None;
+        let mut go = |ui: &mut UiState, ev| on_input(ui, ev, &l, &vis, &mut touch, now);
         let q = key(KeyCode::Char('q'), KeyModifiers::NONE);
         assert_eq!(go(&mut ui, q.clone()), Action::None);
         assert_eq!(go(&mut ui, q), Action::Quit);
@@ -183,19 +198,34 @@ mod tests {
         go(&mut ui, mouse(MouseEventKind::ScrollUp, 1, 10));
         assert_eq!(ui.scroll, l.rows.height as usize - 1);
         ui.scroll = 10;
-        // finger moves up 4 rows: list moves forward 4
-        go(&mut ui, mouse(MouseEventKind::Down(MouseButton::Left), 1, l.rows.y + 6));
+        let down = MouseEventKind::Down(MouseButton::Left);
+        let up = MouseEventKind::Up(MouseButton::Left);
+        // tap = Down + Up, hit-tested at the Down position
+        assert_eq!(go(&mut ui, mouse(down, 1, l.rows.y + 6)), Action::None);
+        assert_eq!(ui.detail, None);
+        go(&mut ui, mouse(up, 1, l.rows.y + 6));
         assert_eq!(ui.detail.as_deref(), Some("16"));
         go(&mut ui, key(KeyCode::Esc, KeyModifiers::NONE));
         assert_eq!(ui.detail, None);
+        // swipe: finger moves up 4 rows, list moves forward 4, nothing opens
+        go(&mut ui, mouse(down, 1, l.rows.y + 6));
+        go(&mut ui, mouse(MouseEventKind::Drag(MouseButton::Left), 1, l.rows.y + 4));
         go(&mut ui, mouse(MouseEventKind::Drag(MouseButton::Left), 1, l.rows.y + 2));
-        assert_eq!(ui.scroll, 14);
+        go(&mut ui, mouse(up, 1, l.rows.y + 2));
+        assert_eq!((ui.scroll, ui.detail.as_ref()), (14, None));
+        // Up without a recorded Down is ignored
+        go(&mut ui, mouse(up, 1, l.rows.y + 2));
+        assert_eq!(ui.detail, None);
         go(&mut ui, key(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(ui.detail.as_deref(), Some("14"));
         // any tap closes the detail panel
         let (_, quit) = l.buttons.last().copied().unwrap();
-        go(&mut ui, mouse(MouseEventKind::Down(MouseButton::Left), quit.x, quit.y));
+        go(&mut ui, mouse(down, quit.x, quit.y));
+        go(&mut ui, mouse(up, quit.x, quit.y));
         assert_eq!((ui.detail.as_ref(), ui.quit_armed(now)), (None, false));
+        go(&mut ui, mouse(down, quit.x, quit.y));
+        go(&mut ui, mouse(up, quit.x, quit.y));
+        assert!(ui.quit_armed(now));
         assert_eq!(layout::hit(&l, quit.x, quit.y), Hit::Button(layout::Button::Quit));
         go(&mut ui, key(KeyCode::Char('s'), KeyModifiers::NONE));
         go(&mut ui, key(KeyCode::Char('f'), KeyModifiers::NONE));
