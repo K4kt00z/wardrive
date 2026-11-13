@@ -127,3 +127,17 @@ fn api_error_is_reported_not_fatal() {
     assert!(status.success(), "{status:?}");
     assert!(stdout.contains("Location needs to be enabled"), "{stdout}");
 }
+
+#[test]
+fn control_characters_never_reach_stdout() {
+    let (t, out, _, _) = setup();
+    let msg = r#"{"API_ERROR":"bad\u001b[2Jthing"}"#;
+    script(t.path(), "termux-wifi-scaninfo", &format!("printf '%s\\n' '{msg}'"));
+    let mut c = spawn(t.path(), &["--out", out.to_str().unwrap(), "--name", "t", "--poll", "1"]);
+    std::thread::sleep(Duration::from_secs(3));
+    signal(&c, libc::SIGINT);
+    assert!(wait_within(&mut c, Duration::from_secs(10)).success());
+    let stdout = read_all(c.stdout.take());
+    assert!(stdout.contains("bad?[2Jthing"), "{stdout}");
+    assert!(!stdout.contains('\x1b'), "{stdout:?}");
+}

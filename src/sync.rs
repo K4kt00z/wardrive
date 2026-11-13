@@ -11,12 +11,22 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// Uploads to `<name>.part` and renames, so the final name never holds a partial file.
-pub fn remote_command(remote_dir: &str, name: &str) -> String {
+/// Uploads to `<name>.part` and renames only once all `size` bytes arrived, so the final name
+/// never holds a partial file (a dropped connection looks like a normal EOF to the server).
+pub fn remote_command(remote_dir: &str, name: &str, size: u64) -> String {
     let dir = remote_dir;
     let fin = shell_quote(&format!("{dir}/{name}"));
     let part = shell_quote(&format!("{dir}/{name}.part"));
-    format!("mkdir -p {} && cat > {part} && mv {part} {fin}", shell_quote(dir))
+    format!(
+        "mkdir -p -- {} && head -c {size} > {part} && [ \"$(wc -c < {part})\" -eq {size} ] \
+         && mv {part} {fin}",
+        shell_quote(dir)
+    )
+}
+
+/// 120 s plus 4 KB/s, so a big file on a weak link is not cut off forever.
+fn upload_timeout(size: u64) -> Duration {
+    Duration::from_secs(120 + size / 4096)
 }
 
 pub fn ssh_args(cfg: &SyncConfig, remote_cmd: &str) -> Vec<String> {
@@ -89,13 +99,12 @@ pub fn sync_once(ssh_program: &str, cfg: &SyncConfig, out_dir: &Path) -> Result<
     let mut sent = 0;
     for (path, _) in files {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
-        let fail = |why: String| format!("{name}: {why}");
+        let fail = |why: String| format!("{why} ({name})");
         let file = File::open(&path).map_err(|e| fail(e.to_string()))?;
         let size = file.metadata().map_err(|e| fail(e.to_string()))?.len();
-        let args = ssh_args(cfg, &remote_command(&cfg.remote_dir, &name));
+        let args = ssh_args(cfg, &remote_command(&cfg.remote_dir, &name, size));
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let timeout = Duration::from_secs(120);
-        let out = cmd::run(ssh_program, &args, Some(file), timeout).map_err(fail)?;
+        let out = cmd::run(ssh_program, &args, Some(file), upload_timeout(size)).map_err(fail)?;
         if !out.success {
             let line = out.stderr.lines().rev().map(str::trim).find(|l| !l.is_empty());
             return Err(fail(line.unwrap_or("ssh failed").to_string()));
@@ -141,9 +150,16 @@ mod tests {
     fn quoting() {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         assert_eq!(
-            remote_command("/srv/w", "a.csv"),
-            "mkdir -p '/srv/w' && cat > '/srv/w/a.csv.part' && mv '/srv/w/a.csv.part' '/srv/w/a.csv'"
+            remote_command("/srv/w", "a.csv", 42),
+            "mkdir -p -- '/srv/w' && head -c 42 > '/srv/w/a.csv.part' \
+             && [ \"$(wc -c < '/srv/w/a.csv.part')\" -eq 42 ] \
+             && mv '/srv/w/a.csv.part' '/srv/w/a.csv'"
         );
+    }
+    #[test]
+    fn timeout_grows_with_size() {
+        assert_eq!(upload_timeout(0), Duration::from_secs(120));
+        assert_eq!(upload_timeout(4096 * 600), Duration::from_secs(720));
     }
     #[test]
     fn args_are_exact() {
@@ -194,9 +210,22 @@ mod tests {
         std::fs::create_dir(&out).unwrap();
         std::fs::write(out.join("a.csv"), "x").unwrap();
         let e = sync_once(&failing_ssh(t.path()), &cfg(&remote), &out).unwrap_err();
-        assert!(e.contains("a.csv") && e.contains("Permission denied (publickey)."), "{e}");
+        assert_eq!(e, "Permission denied (publickey). (a.csv)");
         assert_eq!(pending(&out).unwrap().len(), 1);
         assert_eq!(sync_once(&fake_ssh(t.path()), &cfg(&remote), &out), Ok(1));
+    }
+    #[test]
+    fn truncated_upload_is_not_renamed() {
+        let t = tempfile::tempdir().unwrap();
+        let (out, remote) = (t.path().join("out"), t.path().join("remote"));
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("a.csv"), "one\ntwo\n").unwrap();
+        // The connection drops after 2 bytes: the remote side sees a normal EOF.
+        let body = "#!/bin/sh\nfor a; do last=$a; done\nhead -c 2 | sh -c \"$last\"\n";
+        let ssh = script(t.path(), "truncating-ssh", body);
+        assert!(sync_once(&ssh, &cfg(&remote), &out).is_err());
+        assert!(!remote.join("a.csv").exists());
+        assert_eq!(pending(&out).unwrap().len(), 1);
     }
     #[test]
     fn remote_dir_with_space_and_quote() {

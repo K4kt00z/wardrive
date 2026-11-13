@@ -204,8 +204,10 @@ seconds, on demand from the TUI, and once more at exit:
   that never made it. What has been sent is remembered in a small state file
   in the output directory.
 - Upload is a single SSH connection per file: the file is streamed to
-  `<remote dir>/<name>.part` and renamed to `<name>` only after the transfer
-  completes, so the server never shows a partial file under its real name.
+  `<remote dir>/<name>.part`, its size is verified on the server, and it is
+  renamed to `<name>` only after the transfer completes with every byte, so
+  the server never shows a partial file under its real name (a dropped
+  connection looks like a normal end of input to the server).
 - SSH runs non-interactively (`BatchMode=yes`), with a 10 s connect timeout,
   `IdentitiesOnly=yes`, and `StrictHostKeyChecking=accept-new` (first
   connection to a new server is trusted and remembered; a changed host key is

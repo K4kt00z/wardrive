@@ -85,8 +85,11 @@ impl App {
         self.session.set_paused(paused, clock::boot_us());
     }
 
-    /// No-op when sync is off.
+    /// No-op when sync is off or already running (taps must not queue passes ahead of exit).
     pub fn sync_now(&self) {
+        if self.sync == SyncStatus::Running {
+            return;
+        }
         if let Some(tx) = &self.sync_tx {
             let _ = tx.send(SyncCmd::Now);
         }
@@ -213,6 +216,7 @@ pub fn run(cfg: Config) -> Result<(), String> {
     let final_sync = match (&app.sync_tx, done_rx) {
         (Some(c), Some(done)) => {
             let _ = c.send(SyncCmd::Final);
+            let _ = writeln!(std::io::stdout(), "final sync…");
             match done.recv_timeout(FINAL_SYNC_WAIT) {
                 Ok(Ok(n)) => format!("final sync sent {n} file(s)"),
                 Ok(Err(e)) => format!("final sync failed: {e}"),
@@ -223,12 +227,12 @@ pub fn run(cfg: Config) -> Result<(), String> {
     };
     let _ = cmd::run("termux-wake-unlock", &[], None, Duration::from_secs(5));
     let st = app.session.stats(clock::boot_us(), clock::unix_now());
-    let _ = writeln!(
-        std::io::stdout(),
+    let summary = format!(
         "{} APs seen, {} rows written to {}; {final_sync}",
         st.seen,
         st.rows,
         path.display()
     );
+    let _ = writeln!(std::io::stdout(), "{}", tui::view::clean(&summary));
     result
 }

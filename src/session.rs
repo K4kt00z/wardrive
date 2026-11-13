@@ -105,7 +105,7 @@ impl<W: Write> Session<W> {
                 rssi: raw.rssi,
                 first_seen: heard,
                 last_seen: heard,
-                last_timestamp_us: raw.timestamp_us,
+                last_timestamp_us: 0, // set below, once this sighting is handled
                 best: None,
             });
             ap.ssid.clone_from(&raw.ssid);
@@ -113,16 +113,16 @@ impl<W: Write> Session<W> {
             ap.frequency_mhz = raw.frequency_mhz;
             ap.rssi = raw.rssi;
             ap.last_seen = heard;
+            let better = ap.best.as_ref().is_none_or(|b| raw.rssi > b.rssi);
+            if let Some(fix) = fix.filter(|_| better) {
+                // On error the timestamp stays old, so the same cached sighting is retried.
+                self.out.write_all(wigle::row(&raw, heard, &fix).as_bytes())?;
+                self.rows += 1;
+                if ap.best.replace(Best { rssi: raw.rssi, fix, unix: heard }).is_none() {
+                    first_written.push(raw.bssid.clone());
+                }
+            }
             ap.last_timestamp_us = raw.timestamp_us;
-            let Some(fix) = fix else { continue };
-            if ap.best.as_ref().is_some_and(|b| raw.rssi <= b.rssi) {
-                continue;
-            }
-            self.out.write_all(wigle::row(&raw, heard, &fix).as_bytes())?;
-            self.rows += 1;
-            if ap.best.replace(Best { rssi: raw.rssi, fix, unix: heard }).is_none() {
-                first_written.push(raw.bssid);
-            }
         }
         Ok(first_written)
     }
@@ -288,7 +288,8 @@ mod tests {
         s.on_fix(100 * S, FIX);
         assert!(s.on_scan(100 * S, T0, vec![raw("a", -60, 100 * S)]).is_err());
         assert!(s.get("a").unwrap().best.is_none());
-        assert_eq!(s.on_scan(103 * S, T0 + 3, vec![raw("a", -60, 102 * S)]).unwrap().len(), 1);
+        // the same cached sighting, re-submitted, is written this time
+        assert_eq!(s.on_scan(103 * S, T0 + 3, vec![raw("a", -60, 100 * S)]).unwrap().len(), 1);
     }
 
     #[test]

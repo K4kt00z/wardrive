@@ -116,6 +116,8 @@ fn run_loop(app: &mut App, tx: Sender<Event>, rx: &Receiver<Event>) -> Result<()
                 return;
             }
         }
+        // A dead terminal gives no more input: quit (with the final sync) rather than hang.
+        let _ = tx.send(Event::Quit);
     });
     let mut ui = UiState::new();
     let mut touch = None;

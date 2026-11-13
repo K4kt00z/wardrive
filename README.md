@@ -13,7 +13,7 @@ never touches the network.
 3. In Termux:
 
    ```sh
-   pkg install rust termux-api openssh
+   pkg install rust termux-api openssh git
    git clone <this repository> && cd wardrive
    cargo build --release
    ```
@@ -86,11 +86,15 @@ channel, security and a signal bar. Open networks are highlighted and labelled
 3. Append `~/.ssh/wardrive.pub` to the server user's `~/.ssh/authorized_keys`.
 4. Run `wardrive --ssh-key ~/.ssh/wardrive --ssh-dest user@server:/srv/wardrive`.
 
-The account **needs a normal shell**: each upload runs `mkdir`, `cat` and `mv`
-remotely. Restricted sftp-only accounts are **not supported**.
+The account **needs a normal shell**: each upload runs `mkdir`, `head`, `wc` and
+`mv` remotely. Restricted sftp-only accounts are **not supported**.
 
-Each file is uploaded as `NAME.part` and renamed when complete, so the server
-never shows a partial file under its real name. Every `.csv` in the output
+The remote directory is used as given: `~` is **not** expanded. Use an absolute
+path, or a path relative to the login directory (`user@server:wardrive`).
+
+Each file is uploaded as `NAME.part`, its size is checked on the server, and it
+is renamed only when every byte arrived, so the server never shows a partial
+file under its real name, even if the connection drops mid-upload. Every `.csv` in the output
 directory whose size changed since it was last sent is uploaded, including files
 from earlier runs. The first connection trusts and remembers the server's host
 key; a changed key is refused. A failed sync is reported and retried at the next
@@ -108,7 +112,8 @@ found. How often Android scans decides how much you log. To scan often:
 - stay disconnected from Wi-Fi (Android scans less while connected);
 - turn off **"Wi-Fi scan throttling"** in Developer options;
 - optionally pass `--scan-cmd` with a command that triggers a scan on your
-  device; it runs before every read (15 s timeout, failures ignored).
+  device; it runs before every read (15 s timeout, failures ignored). Helpers
+  it leaves running in the background are killed shortly after it exits.
 
 The status line's "scan Ns ago" shows when Android last delivered a fresh
 result, so a starved session is obvious.
@@ -125,7 +130,9 @@ AP was heard. An AP gets a row the first time it is seen with a fix, and a new
 row only when it is seen **stronger** than its strongest row so far. So the
 last row per MAC is the closest the phone got to it. APs seen without a usable
 fix are counted as "unlocated" and written once seen again with one. Rows are
-appended and flushed one at a time, so a crash loses at most one row.
+appended one at a time and handed to the system immediately, so they survive
+a crash of the tool (a crash loses at most one row), but not necessarily a
+sudden power loss.
 
 ## On-device checklist
 
@@ -140,3 +147,10 @@ appended and flushed one at a time, so a crash loses at most one row.
 5. **Closing the session still syncs:** close the Termux session (swipe it
    away or `exit`) while running; the server copy afterwards matches the phone's
    file.
+6. **Touch interface:** with `--tui`, tap a row (its details open; tap again to
+   close), swipe the list up and down, rotate the phone (the layout follows),
+   and double-tap `Quit` (the first tap shows `Tap again`; the second quits).
+7. **Losing signal:** with SSH flags, turn on airplane mode (or drive out of
+   coverage) through a sync; a sync failure is shown and scanning continues.
+   Get the signal back; at the next sync the file arrives on the server
+   complete, with no `.part` left behind.

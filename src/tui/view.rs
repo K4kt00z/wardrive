@@ -15,7 +15,7 @@ use std::time::Instant;
 const TAIL: usize = 20;
 
 /// Text from the air or from external commands: no control characters reach the terminal.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
 }
 
@@ -33,14 +33,15 @@ fn fit(s: &str, w: usize) -> String {
     out + &" ".repeat(pad)
 }
 
-fn bar(rssi: i32) -> String {
-    let n = match rssi {
-        r if r >= -55 => 4,
-        r if r >= -67 => 3,
-        r if r >= -78 => 2,
-        _ => 1,
+fn bar(rssi: i32) -> Span<'static> {
+    let (n, colour) = match rssi {
+        r if r >= -55 => (4, Color::Green),
+        r if r >= -67 => (3, Color::Green),
+        r if r >= -78 => (2, Color::Yellow),
+        _ => (1, Color::Red),
     };
-    format!("{:<4}", "▂▄▆█".chars().take(n).collect::<String>())
+    let s = format!("{:<4}", "▂▄▆█".chars().take(n).collect::<String>());
+    Span::styled(s, Style::new().fg(colour))
 }
 
 fn ap_line(ap: &Ap, w: usize) -> Line<'static> {
@@ -50,7 +51,7 @@ fn ap_line(ap: &Ap, w: usize) -> Line<'static> {
         Span::styled(fit(&display_ssid(&ap.ssid), w), style),
         Span::raw(format!(" {:>4} {:>3} ", ap.rssi, channel(ap.frequency_mhz))),
         Span::styled(format!("{:<4} ", sec.label()), style.bold()),
-        Span::styled(bar(ap.rssi), Style::new().fg(Color::Green)),
+        bar(ap.rssi),
         Span::raw(if ap.best.is_some() { " " } else { "?" }),
     ])
     .style(Style::new())
@@ -85,7 +86,7 @@ fn status_lines(app: &App, now: Instant) -> Vec<Line<'static>> {
             let st = app.session.stats(clock::boot_us(), clock::unix_now());
             let scan = st.scan_age_s.map_or("no scan yet".into(), |s| format!("scan {s}s ago"));
             Line::raw(format!(
-                "APs {}  +{}/min  unlocated {}  {scan}",
+                "APs {} +{}/m unloc {} {scan}",
                 st.seen, st.new_per_min, st.unlocated
             ))
         }
@@ -152,7 +153,7 @@ fn draw_detail(f: &mut Frame, ap: &Ap, area: Rect) {
     let caps = clean(&ap.capabilities);
     let lines = vec![
         Line::raw(display_ssid(&ap.ssid)).bold(),
-        Line::raw(ap.bssid.clone()),
+        Line::raw(clean(&ap.bssid)),
         Line::raw(caps.clone()),
         Line::raw(format!("{} MHz  ch {}", ap.frequency_mhz, channel(ap.frequency_mhz))),
         Line::raw(format!("first {}", timefmt::utc_stamp(ap.first_seen))),
@@ -203,8 +204,10 @@ mod tests {
     use crate::scan::RawAp;
     use crate::session::Session;
     use crate::tui::layout::{self, Button, Hit};
+    use crate::clock;
     use crate::tui::state::UiState;
     use ratatui::Terminal;
+    use ratatui::style::Color;
     use ratatui::backend::TestBackend;
     use ratatui::layout::Rect;
     use ratatui::text::Span;
@@ -402,6 +405,45 @@ mod tests {
         }
         let ui = UiState { detail: Some("aa:bb:cc:dd:ee:02".into()), ..UiState::new() };
         assert!(screen(&render(&app, &ui, 45, 30)).contains("not located yet"));
+    }
+
+    #[test]
+    fn scan_age_fits_at_36_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path(), SyncStatus::Never);
+        let now = clock::boot_us();
+        let aps = (0..120).map(|i| raw(&format!("aa:bb:cc:dd:{i:02}:01"), "x", -60, now, ""));
+        app.session.on_scan(now, T0, aps.collect()).unwrap();
+        let s = screen(&render(&app, &UiState::new(), 36, 22));
+        assert!(s.contains("scan 0s ago") || s.contains("scan 1s ago"), "{s}");
+    }
+
+    #[test]
+    fn signal_bar_colour_follows_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path(), SyncStatus::Never);
+        with_aps(&mut app);
+        let t = render(&app, &UiState::new(), 45, 30);
+        let fg = |name: &str| {
+            let (_, y) = find(&t, name);
+            let l = &lines(&t)[y as usize];
+            let x = l[..l.find('▂').unwrap()].chars().count() as u16;
+            t.backend().buffer()[(x, y)].fg
+        };
+        assert_eq!((fg("Home"), fg("<hidden>")), (Color::Green, Color::Red));
+    }
+
+    #[test]
+    fn sync_now_is_ignored_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path(), SyncStatus::Running);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.sync_tx = Some(tx);
+        app.sync_now();
+        assert!(rx.try_recv().is_err());
+        app.sync = SyncStatus::Never;
+        app.sync_now();
+        assert!(rx.try_recv().is_ok());
     }
 
     #[test]

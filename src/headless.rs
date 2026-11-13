@@ -1,5 +1,6 @@
 use crate::app::{App, Event, GpsState, SyncStatus};
 use crate::scan::{channel, display_ssid, security};
+use crate::tui::view::clean;
 use crate::{clock, session::Ap};
 use std::io::Write;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -48,7 +49,7 @@ fn status_line(app: &App) -> String {
 /// Default mode: prints newly written APs and status lines until `Event::Quit`.
 pub fn run(app: &mut App, rx: &Receiver<Event>) {
     let say = |s: String| {
-        let _ = writeln!(std::io::stdout(), "{s}");
+        let _ = writeln!(std::io::stdout(), "{}", clean(&s));
     };
     let mut last = Instant::now();
     let mut shown = (app.scan_error.clone(), app.sync.clone());
