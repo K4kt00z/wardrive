@@ -134,14 +134,18 @@ pub fn stop_gps() {
 
 /// Measured on a real phone: `-r once` takes ~40 s per fix and Termux:API serves no scan
 /// meanwhile, while a streaming `-r updates` request keeps GPS on and `-r last` then returns a
-/// fresh fix in ~2 s without blocking scans. So: one long-lived keep-alive, and poll `last`.
+/// fresh fix in ~2 s without blocking scans. So: poll `last`, and start `updates` when it is stale.
 // shortcut: SIGKILL of wardrive leaves the keep-alive running; add PR_SET_PDEATHSIG if that bites.
 fn spawn_gps(tx: Sender<Event>) {
     thread::spawn(move || {
         let mut keep: Option<Child> = None;
         loop {
-            let dead = keep.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None)));
-            if dead {
+            let r = cmd::run("termux-location", &["-p", "gps", "-r", "last"], None, Duration::from_secs(15))
+                .and_then(|o| parse_fix(&o.stdout));
+            // The streaming request exits after its first fix but Android keeps GPS on. Restart
+            // it only when fixes went stale: each start blocks Termux:API until its first fix.
+            let running = keep.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            if !running && !matches!(r, Ok(Some(_))) {
                 keep = Command::new("termux-location")
                     .args(["-p", "gps", "-r", "updates"])
                     .stdin(Stdio::null())
@@ -152,8 +156,6 @@ fn spawn_gps(tx: Sender<Event>) {
                     .ok();
                 GPS_KEEPALIVE.store(keep.as_ref().map_or(0, |c| c.id() as i32), Ordering::SeqCst);
             }
-            let r = cmd::run("termux-location", &["-p", "gps", "-r", "last"], None, Duration::from_secs(15))
-                .and_then(|o| parse_fix(&o.stdout));
             if tx.send(Event::Fix(r)).is_err() {
                 return;
             }
