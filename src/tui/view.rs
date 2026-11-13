@@ -267,6 +267,18 @@ mod tests {
         app.gps = GpsState::Fix(FIX);
     }
 
+    #[test]
+    fn scan_timeout_without_fix_explains_the_gps_block() {
+        use crate::app::Event;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = test_app(dir.path(), SyncStatus::Off);
+        app.handle(Event::Scan(Err("termux-wifi-scaninfo timed out after 15s".into())));
+        assert!(app.scan_error.as_deref().unwrap().contains("blocked until GPS"));
+        app.gps = GpsState::Fix(FIX);
+        app.handle(Event::Scan(Err("termux-wifi-scaninfo timed out after 15s".into())));
+        assert!(app.scan_error.as_deref().unwrap().contains("timed out"));
+    }
+
     fn render(app: &App, ui: &UiState, w: u16, h: u16) -> Terminal<TestBackend> {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
         t.draw(|f| draw(f, app, ui, Instant::now())).unwrap();

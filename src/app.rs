@@ -65,6 +65,10 @@ impl App {
                     Err(e) => self.scan_error = Some(format!("writing {}: {e}", self.file_name)),
                 }
             }
+            // Seen on a real phone: Termux:API serves nothing else while a GPS request waits for a fix.
+            Event::Scan(Err(e)) if e.contains("timed out") && !matches!(self.gps, GpsState::Fix(_)) => {
+                self.scan_error = Some("scans blocked until GPS gets a fix (Termux:API limit)".into())
+            }
             Event::Scan(Err(e)) => self.scan_error = Some(e),
             Event::Fix(Ok(Some(fix))) => {
                 self.session.on_fix(clock::boot_us(), fix);
