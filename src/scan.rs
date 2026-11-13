@@ -16,7 +16,8 @@ pub fn parse_scan(json: &str) -> Result<Vec<RawAp>, String> {
         return Err("empty output".into());
     }
     let v: Value = serde_json::from_str(json).map_err(|e| format!("unparsable output: {e}"))?;
-    if let Some(msg) = v.get("API_ERROR") {
+    // Termux:API reports a missing permission under "error", not "API_ERROR".
+    if let Some(msg) = v.get("API_ERROR").or_else(|| v.get("error")) {
         return Err(msg.as_str().map_or_else(|| msg.to_string(), str::to_string));
     }
     let Some(arr) = v.as_array() else {
@@ -135,6 +136,7 @@ mod tests {
             parse_scan(r#"{"API_ERROR":"Location needs to be enabled on the device"}"#),
             Err("Location needs to be enabled on the device".into())
         );
+        assert_eq!(parse_scan(r#"{"error":"Please grant permission"}"#), Err("Please grant permission".into()));
         assert_eq!(parse_scan("  \n"), Err("empty output".into()));
         assert!(parse_scan("not json").unwrap_err().starts_with("unparsable output"));
         assert_eq!(parse_scan("[]"), Ok(vec![]));

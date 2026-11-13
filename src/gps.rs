@@ -14,7 +14,8 @@ pub fn parse_fix(out: &str) -> Result<Option<Fix>, String> {
         return Ok(None);
     }
     let v: Value = serde_json::from_str(out).map_err(|e| format!("unparsable output: {e}"))?;
-    if let Some(msg) = v.get("API_ERROR") {
+    // Termux:API reports a missing permission under "error", not "API_ERROR".
+    if let Some(msg) = v.get("API_ERROR").or_else(|| v.get("error")) {
         return Err(msg.as_str().map_or_else(|| msg.to_string(), str::to_string));
     }
     let num = |k: &str| v.get(k).and_then(Value::as_f64);
@@ -40,6 +41,7 @@ mod tests {
         assert_eq!(parse_fix(""), Ok(None));
         assert_eq!(parse_fix(" \n"), Ok(None));
         assert_eq!(parse_fix(r#"{"API_ERROR":"Failed to get location"}"#), Err("Failed to get location".into()));
+        assert_eq!(parse_fix(r#"{"error":"Please grant permission"}"#), Err("Please grant permission".into()));
         assert!(parse_fix("{}").is_err());
         assert!(parse_fix("garbage").is_err());
     }
