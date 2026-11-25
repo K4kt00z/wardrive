@@ -5,6 +5,9 @@ Logs the Wi-Fi access points your Android phone sees, with GPS position, to
 copy each file to your own server over SSH while you drive. Without SSH flags it
 never touches the network.
 
+There is also a native Android app with the same logging rules and no Termux
+needed: see [`android/`](android/README.md).
+
 ## Install in Termux
 
 1. Install the **Termux:API** app (from the same source as Termux, e.g. F-Droid).
